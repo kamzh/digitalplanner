@@ -42,6 +42,8 @@ NAV_H = 104
 CONTENT_TOP = PAGE_H - NAV_H
 CONTENT_W = PAGE_W - 2 * MARGIN
 CONTENT_BOTTOM = MARGIN + 40  # leave breathing room above the footer mark
+TEMPLATE_BOTTOM = CONTENT_BOTTOM + 40  # templates also reserve room for prev/next nav
+N_COPIES = 4  # reusable, undated spreads generated per section template
 
 # ----------------------------------------------------------------------
 # Palette — calm, warm, minimal
@@ -135,7 +137,10 @@ SECTIONS = [
 for s in SECTIONS:
     s["accent_c"] = HexColor(s["accent"])
     s["div_key"] = f"div_{s['key']}"
-    s["tmpl_key"] = f"tmpl_{s['key']}"
+
+
+def tmpl_key(s, idx):
+    return f"tmpl_{s['key']}_{idx}"
 
 
 def tint(hexcolor, amount):
@@ -461,7 +466,7 @@ def draw_divider(c, s):
     c.setFillColor(WHITE)
     lw = pdfmetrics.stringWidth(label, "GothicBold", 18)
     c.drawString(MARGIN + (btn_w - lw) / 2, y - btn_h / 2 - 6, label)
-    link(c, MARGIN, y - btn_h, MARGIN + btn_w, y, s["tmpl_key"])
+    link(c, MARGIN, y - btn_h, MARGIN + btn_w, y, tmpl_key(s, 1))
 
     # Notes strip at bottom of divider — quick handwriting space, filled to the page edge
     notes_top = y - btn_h - 70
@@ -474,9 +479,11 @@ def draw_divider(c, s):
     c.showPage()
 
 
-def template_header(c, s):
-    c.bookmarkPage(s["tmpl_key"])
-    c.addOutlineEntry(f"{s['tmpl_en']}", s["tmpl_key"], level=1)
+def template_header(c, s, idx, total):
+    key = tmpl_key(s, idx)
+    c.bookmarkPage(key)
+    suffix = f"  ·  Set {idx}/{total}" if total > 1 else ""
+    c.addOutlineEntry(f"{s['tmpl_en']}{suffix}", key, level=1)
     page_bg(c)
     draw_navbar(c, active_key=s["key"])
     breadcrumb(c, f"← {s['kr']}  Back", s["div_key"])
@@ -487,6 +494,12 @@ def template_header(c, s):
     c.drawString(MARGIN, y, s["tmpl_kr"])
     small_caps_label(c, s["tmpl_en"], MARGIN, y - 30, color=s["accent_c"], size=14.5, char_space=2.4, bold=True)
 
+    if total > 1:
+        set_label = f"{idx} / {total}"
+        c.setFont("Gothic", 14)
+        c.setFillColor(INK_FAINT)
+        c.drawRightString(PAGE_W - MARGIN, y - 6, set_label)
+
     c.setStrokeColor(LINE_STRONG)
     c.setLineWidth(1)
     c.line(MARGIN, y - 52, PAGE_W - MARGIN, y - 52)
@@ -494,10 +507,33 @@ def template_header(c, s):
     return y - 100  # content start y
 
 
+def page_nav(c, s, idx, total):
+    """Prev/next links chaining the reusable copies of a template together."""
+    if total <= 1:
+        return
+    y = MARGIN + 14
+
+    prev_dest = s["div_key"] if idx == 1 else tmpl_key(s, idx - 1)
+    prev_label = "← 섹션으로  Back to Section" if idx == 1 else "← 이전  Previous"
+    c.setFont("Gothic", 13)
+    c.setFillColor(INK_SOFT)
+    c.drawString(MARGIN, y, prev_label)
+    pw = pdfmetrics.stringWidth(prev_label, "Gothic", 13)
+    link(c, MARGIN - 10, y - 8, MARGIN + pw + 10, y + 18, prev_dest)
+
+    if idx < total:
+        next_label = "다음  Next →"
+        c.setFont("Gothic", 13)
+        c.setFillColor(INK_SOFT)
+        nw = pdfmetrics.stringWidth(next_label, "Gothic", 13)
+        c.drawString(PAGE_W - MARGIN - nw, y, next_label)
+        link(c, PAGE_W - MARGIN - nw - 10, y - 8, PAGE_W - MARGIN + 10, y + 18, tmpl_key(s, idx + 1))
+
+
 # ---- Template 1: Vocabulary — word list -------------------------------
 
-def draw_tmpl_vocab(c, s):
-    top = template_header(c, s)
+def draw_tmpl_vocab(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     headers = ["No.", "한국어  Korean", "발음  Pronunciation", "뜻  Meaning", "✓"]
     col_w = [70, 430, 380, 430, 100]
     x = MARGIN
@@ -505,7 +541,7 @@ def draw_tmpl_vocab(c, s):
     n_rows = 11
     n_ex_lines = 3
     example_block_h = 24 + 34 + n_ex_lines * 50
-    row_h = (top - CONTENT_BOTTOM - header_h - example_block_h) / n_rows
+    row_h = (top - TEMPLATE_BOTTOM - header_h - example_block_h) / n_rows
 
     rounded_rect(c, MARGIN, top - header_h, CONTENT_W, header_h, 8, fill=tint(s["accent"], 0.88))
     cx = x
@@ -534,14 +570,15 @@ def draw_tmpl_vocab(c, s):
     small_caps_label(c, "예문  Example Sentence", MARGIN, bottom, color=INK_FAINT, size=13, char_space=2)
     ruled_lines(c, MARGIN, bottom - 34, CONTENT_W, n_ex_lines, 50, color=LINE)
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
 
 # ---- Template 2: Grammar note ------------------------------------------
 
-def draw_tmpl_grammar(c, s):
-    top = template_header(c, s)
+def draw_tmpl_grammar(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     y = top
 
     small_caps_label(c, "문형  Pattern", MARGIN, y, color=INK_FAINT, size=13, char_space=2)
@@ -570,17 +607,18 @@ def draw_tmpl_grammar(c, s):
 
     small_caps_label(c, "연습  Practice", MARGIN, y, color=INK_FAINT, size=13, char_space=2)
     gap = 50
-    n_lines = max(3, int((y - 30 - CONTENT_BOTTOM) / gap))
+    n_lines = max(3, int((y - 30 - TEMPLATE_BOTTOM) / gap))
     ruled_lines(c, MARGIN, y - 30, CONTENT_W, n_lines, gap)
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
 
 # ---- Template 3: Alphabet & Writing — practice grid --------------------
 
-def draw_tmpl_alphabet(c, s):
-    top = template_header(c, s)
+def draw_tmpl_alphabet(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     small_caps_label(c, "따라 쓰기  Trace & Practice", MARGIN, top, color=INK_FAINT, size=13, char_space=2)
 
     grid_top = top - 30
@@ -590,7 +628,7 @@ def draw_tmpl_alphabet(c, s):
     box_h = box_w
 
     total_h = rows * box_h + (rows - 1) * gutter
-    bottom_limit = MARGIN + 30
+    bottom_limit = TEMPLATE_BOTTOM
     if grid_top - total_h < bottom_limit:
         box_h = (grid_top - bottom_limit - (rows - 1) * gutter) / rows
         total_h = rows * box_h + (rows - 1) * gutter
@@ -610,14 +648,15 @@ def draw_tmpl_alphabet(c, s):
             c.line(x + box_w / 2, y, x + box_w / 2, y + box_h)
             c.restoreState()
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
 
 # ---- Template 4: Four Skills — practice log -----------------------------
 
-def draw_tmpl_skills(c, s):
-    top = template_header(c, s)
+def draw_tmpl_skills(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     y = top
 
     small_caps_label(c, "오늘의 주제  Today's Focus", MARGIN, y, color=INK_FAINT, size=13, char_space=2)
@@ -632,7 +671,7 @@ def draw_tmpl_skills(c, s):
     gutter = 40
     q_w = (CONTENT_W - gutter) / 2
     grid_top = y
-    q_h = (grid_top - CONTENT_BOTTOM - gutter) / 2
+    q_h = (grid_top - TEMPLATE_BOTTOM - gutter) / 2
 
     for i, (kr, en) in enumerate(quads):
         row, col = i // 2, i % 2
@@ -660,19 +699,20 @@ def draw_tmpl_skills(c, s):
         n_lines = max(3, int((q_h - 130) / line_gap))
         ruled_lines(c, x + pad, qtop - 130, q_w - 2 * pad, n_lines, line_gap, color=LINE)
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
 
 # ---- Template 5: Sentence Building — construction blocks ---------------
 
-def draw_tmpl_sentence(c, s):
-    top = template_header(c, s)
+def draw_tmpl_sentence(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     y = top
 
     slot_labels = [("주어", "Subject"), ("목적어", "Object"), ("동사", "Verb")]
     n_blocks = 4
-    per_block = (top - CONTENT_BOTTOM) / n_blocks
+    per_block = (top - TEMPLATE_BOTTOM) / n_blocks
     slot_h = 58
 
     for b in range(n_blocks):
@@ -713,14 +753,15 @@ def draw_tmpl_sentence(c, s):
         if b < n_blocks - 1:
             hline(c, MARGIN, MARGIN + CONTENT_W, y + 24, color=LINE, lw=0.75)
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
 
 # ---- Template 6: Planner & Trackers — weekly tracker --------------------
 
-def draw_tmpl_planner(c, s):
-    top = template_header(c, s)
+def draw_tmpl_planner(c, s, idx, total):
+    top = template_header(c, s, idx, total)
     y = top
 
     days = ["월", "화", "수", "목", "금", "토", "일"]
@@ -730,7 +771,7 @@ def draw_tmpl_planner(c, s):
     day_w = (CONTENT_W - label_w) / 7
     header_h = 44
     reserved_below = 46 + 30 + 3 * 48 + 24 + 34  # goals block + streak row
-    row_h = (top - CONTENT_BOTTOM - header_h - reserved_below) / len(rowlabels)
+    row_h = (top - TEMPLATE_BOTTOM - header_h - reserved_below) / len(rowlabels)
 
     rounded_rect(c, MARGIN, y - header_h, CONTENT_W, header_h, 8, fill=tint(s["accent"], 0.88))
     c.setFont("GothicBold", 13)
@@ -776,6 +817,7 @@ def draw_tmpl_planner(c, s):
         cx = MARGIN + gap * i + gap / 2
         open_circle(c, cx, y, 8, s["accent_c"], lw=1.3)
 
+    page_nav(c, s, idx, total)
     footer_mark(c, accent=s["accent_c"])
     c.showPage()
 
@@ -804,7 +846,8 @@ def main():
     draw_home(c)
     for s in SECTIONS:
         draw_divider(c, s)
-        TEMPLATE_FUNCS[s["key"]](c, s)
+        for idx in range(1, N_COPIES + 1):
+            TEMPLATE_FUNCS[s["key"]](c, s, idx, N_COPIES)
 
     c.save()
     print(f"Wrote {OUT_PATH}")
